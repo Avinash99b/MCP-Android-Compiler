@@ -1,0 +1,1677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Remote Shell</title>
+<style>
+  :root {
+    --bg: #070b10;
+    --bg-elev: #0d141d;
+    --panel: #0a1118;
+    --border: #1b2634;
+    --text: #d6e2f0;
+    --dim: #8b98a9;
+    --green: #7ee787;
+    --cyan: #79c0ff;
+    --blue: #58a6ff;
+    --red: #ff7b72;
+    --yellow: #e3b341;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow: hidden;
+  }
+  button { font: inherit; }
+  .hidden { display: none !important; }
+  code { color: var(--cyan); }
+
+  #app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+
+  #topbar {
+    flex: 0 0 auto;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--dim);
+    user-select: none;
+  }
+  #topbar .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #6e7681; flex: none;
+  }
+  #topbar .dot.connected {
+    background: var(--green);
+    box-shadow: 0 0 8px rgba(126, 231, 135, .55);
+  }
+  #topbar .dot.connecting { background: var(--yellow); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  #topbar .spacer { flex: 1; }
+  #topbar #topInfo {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: #aab6c5;
+  }
+  #topbar .busy-tag { color: var(--yellow); }
+  #topbar button {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--dim);
+    padding: 3px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  #topbar button:hover:not(:disabled) { color: var(--text); border-color: var(--border); }
+  #topbar button:disabled { opacity: .4; cursor: default; }
+
+  #terminal {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 10px 14px 0;
+  }
+  #scrollback {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-color: #263445 transparent;
+    scrollbar-width: thin;
+  }
+  #scrollback::-webkit-scrollbar { width: 10px; }
+  #scrollback::-webkit-scrollbar-thumb { background: #263445; border-radius: 6px; }
+  #scrollback::-webkit-scrollbar-track { background: transparent; }
+  #output {
+    white-space: pre-wrap;
+    word-break: break-word;
+    tab-size: 4;
+  }
+
+  .cmd-echo, .cmd-out { white-space: pre-wrap; word-break: break-word; tab-size: 4; }
+  .cmd-block { margin: 0; }
+  .cmd-status {
+    font-size: 12px;
+    padding: 1px 0 5px;
+    white-space: pre-wrap;
+    color: var(--dim);
+  }
+  .cmd-status.err { color: var(--red); }
+  .cmd-status.warn { color: var(--yellow); }
+  .cmd-status:empty { display: none; }
+  .ctrl-c { color: var(--red); }
+  .notice { color: var(--yellow); }
+  .motd { color: var(--dim); margin: 0 0 8px; white-space: pre-wrap; }
+  .motd .title { color: var(--green); font-weight: 700; }
+  .motd .k { color: var(--dim); display: inline-block; min-width: 9ch; }
+  .motd .v { color: #b8c6d8; }
+
+  .p-user, .p-host { color: var(--green); }
+  .p-at, .p-colon { color: var(--dim); }
+  .p-path { color: var(--cyan); }
+  .p-sigil { color: var(--text); }
+
+  #inputline {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    padding: 3px 0 12px;
+    background: var(--bg);
+  }
+  #prompt { white-space: pre; flex: none; }
+  #cmd {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    line-height: inherit;
+    caret-color: var(--green);
+    height: 1.45em;
+  }
+  #cmd::selection { background: rgba(88, 166, 255, .35); }
+
+  #connect-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    overflow-y: auto;
+    background: radial-gradient(1100px 600px at 50% -10%, #0e1a26 0%, var(--bg) 62%);
+  }
+  .connect-card { width: min(760px, 100%); margin: auto; }
+  .boot-title {
+    font-size: 12px; letter-spacing: .14em; color: var(--green);
+    margin: 0 0 8px;
+  }
+  .connect-card h1 { font-size: 24px; margin: 0 0 8px; letter-spacing: -.02em; }
+  .connect-card .sub {
+    color: var(--dim); margin: 0 0 22px; font-size: 13px; line-height: 1.55;
+  }
+  .connect-card label { display: block; font-size: 12px; color: var(--dim); margin-bottom: 6px; }
+  .row { display: flex; gap: 8px; }
+  #endpoint {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 12px;
+    border-radius: 6px;
+    font: inherit;
+    outline: none;
+  }
+  #endpoint:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(88, 166, 255, .15); }
+  #endpoint:disabled { opacity: .6; }
+  .btn {
+    background: #132030;
+    border: 1px solid #24364b;
+    color: var(--text);
+    padding: 10px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { border-color: #3a5372; }
+  .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #388bfd; }
+  .btn:disabled { opacity: .6; cursor: default; }
+  .hint { font-size: 12px; color: var(--dim); margin: 10px 0 0; line-height: 1.5; }
+  .notice-box {
+    margin: 0 0 16px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .error-box {
+    margin-top: 16px;
+    border: 1px solid rgba(255, 123, 114, .35);
+    background: rgba(255, 123, 114, .07);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+  }
+  .error-box .err-title { color: var(--red); font-weight: 700; margin-bottom: 4px; }
+  .error-box .err-detail { white-space: pre-wrap; word-break: break-word; color: var(--text); }
+  .error-box .err-hint { color: var(--dim); margin-top: 8px; line-height: 1.5; }
+  details.proxy {
+    margin-top: 20px;
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+    font-size: 13px;
+  }
+  details.proxy summary { cursor: pointer; color: var(--cyan); }
+  details.proxy p { color: var(--dim); line-height: 1.55; }
+  .code-wrap { position: relative; margin-top: 10px; }
+  pre.code {
+    margin: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    overflow: auto;
+    max-height: 310px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #c9d1d9;
+    white-space: pre;
+  }
+  .copy-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+    border-radius: 5px;
+  }
+  @media (max-width: 560px) {
+    body { font-size: 12.5px; }
+    #connect-overlay { padding: 14px; align-items: flex-start; }
+    .connect-card { margin-top: 10px; }
+    .row { flex-direction: column; }
+    .connect-card h1 { font-size: 20px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <span id="statusDot" class="dot"></span>
+    <span id="statusText">disconnected</span>
+    <span id="busyTag" class="busy-tag hidden">running…</span>
+    <span class="spacer"></span>
+    <span id="topInfo"></span>
+    <button id="clearBtn" type="button" title="Clear terminal (Ctrl+L)">clear</button>
+    <button id="disconnectBtn" type="button" title="Disconnect from the runner" disabled>disconnect</button>
+  </header>
+
+  <main id="terminal">
+    <div id="scrollback">
+      <div id="output" aria-live="polite"></div>
+      <div id="inputline">
+        <span id="prompt"></span>
+        <input id="cmd" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Command input" disabled>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="connect-overlay">
+  <div class="connect-card">
+    <div class="boot-title">MCP · REMOTE SHELL</div>
+    <h1>Remote CLI over MCP</h1>
+    <p class="sub">Connect to a runner's <code>run_shell_command</code> MCP tool and interact with it like an SSH session. Commands run as background jobs on the remote host; working directory and exported environment variables persist between commands.</p>
+
+    <div id="connectNotice" class="notice-box hidden"></div>
+
+    <label for="endpoint">MCP endpoint</label>
+    <div class="row">
+      <input id="endpoint" type="text" placeholder="https://&lt;subdomain&gt;.&lt;domain&gt;/mcp" spellcheck="false" autocomplete="off" autocapitalize="off" autofocus>
+      <button id="connectBtn" class="btn primary" type="button">Connect</button>
+    </div>
+    <p class="hint">The workflow runs with <code>--no-auth</code>, so no token is needed. The endpoint is saved in this browser.</p>
+
+    <div id="connectError" class="error-box hidden"></div>
+
+    <details id="proxyDetails" class="proxy">
+      <summary>Direct connection blocked by CORS? Run a local proxy</summary>
+      <p>The MCP server accepts browser requests only from its own origin or localhost, and does not send CORS headers. If you opened this file directly (or from another origin), serve it through this tiny local reverse proxy from the folder containing <code>index.html</code>, then open <code>http://localhost:8080</code> and connect to <code>/mcp</code>:</p>
+      <div class="code-wrap">
+        <button id="copyProxyBtn" class="btn copy-btn" type="button">copy</button>
+        <pre id="proxySnippet" class="code"></pre>
+      </div>
+      <p>Requires Python 3. Stop the proxy with Ctrl+C when done.</p>
+    </details>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const PROTOCOL_VERSION = '2025-06-18';
+  const LS_ENDPOINT = 'mcpcli.endpoint';
+  const LS_HISTORY = 'mcpcli.history';
+  const MAX_HISTORY = 500;
+
+  const $ = (id) => document.getElementById(id);
+  const scrollback = $('scrollback');
+  const output = $('output');
+  const cmdInput = $('cmd');
+  const promptEl = $('prompt');
+  const overlay = $('connect-overlay');
+  const endpointInput = $('endpoint');
+  const connectBtn = $('connectBtn');
+  const connectError = $('connectError');
+  const connectNotice = $('connectNotice');
+  const proxyDetails = $('proxyDetails');
+  const proxySnippet = $('proxySnippet');
+  const copyProxyBtn = $('copyProxyBtn');
+  const statusDot = $('statusDot');
+  const statusText = $('statusText');
+  const busyTag = $('busyTag');
+  const topInfo = $('topInfo');
+  const clearBtn = $('clearBtn');
+  const disconnectBtn = $('disconnectBtn');
+
+  const state = {
+    connected: false,
+    client: null,
+    endpoint: '',
+    sessionId: '',
+    user: 'mcp',
+    host: 'remote',
+    home: '',
+    cwd: '',
+    os: '',
+    uid: '',
+    activeJob: null,
+    cmdCounter: 0,
+    history: [],
+    histIndex: -1,
+    histDraft: '',
+  };
+
+  // ---------------------------------------------------------------------------
+  // Small utilities
+  // ---------------------------------------------------------------------------
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function shQuote(s) {
+    return "'" + String(s).replace(/'/g, "'\\''") + "'";
+  }
+
+  function newSessionId() {
+    const a = new Uint8Array(8);
+    crypto.getRandomValues(a);
+    return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(LS_HISTORY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string').slice(-MAX_HISTORY) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveHistory() {
+    try {
+      localStorage.setItem(LS_HISTORY, JSON.stringify(state.history.slice(-MAX_HISTORY)));
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // ANSI rendering (SGR colours, 256 / truecolour, OSC stripped)
+  // ---------------------------------------------------------------------------
+  const ANSI_COLORS = [
+    '#000000', '#cd3131', '#0dbc79', '#e5e510', '#2472c8', '#bc3fbc', '#11a8cd', '#e5e5e5',
+    '#666666', '#f14c4c', '#23d18b', '#f5f543', '#3b8eea', '#d670d6', '#29b8db', '#ffffff',
+  ];
+
+  function color256(n) {
+    if (n < 0 || n > 255) return null;
+    if (n < 16) return ANSI_COLORS[n];
+    if (n < 232) {
+      n -= 16;
+      const r = Math.floor(n / 36);
+      const g = Math.floor((n % 36) / 6);
+      const b = n % 6;
+      const lv = [0, 95, 135, 175, 215, 255];
+      return `rgb(${lv[r]},${lv[g]},${lv[b]})`;
+    }
+    const v = 8 + (n - 232) * 10;
+    return `rgb(${v},${v},${v})`;
+  }
+
+  function newStyle() {
+    return { fg: null, bg: null, bold: false, dim: false, italic: false, underline: false, inverse: false };
+  }
+
+  function resetStyle(st) {
+    st.fg = null; st.bg = null; st.bold = false; st.dim = false;
+    st.italic = false; st.underline = false; st.inverse = false;
+  }
+
+  function parseSgrParams(str) {
+    if (!str) return [0];
+    const out = [];
+    for (const part of str.split(/[;:]/)) {
+      if (part === '') { out.push(0); continue; }
+      const n = Number(part);
+      if (Number.isFinite(n)) out.push(Math.trunc(n));
+    }
+    return out.length ? out : [0];
+  }
+
+  function applySgr(codes, st) {
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i];
+      if (c === 0) resetStyle(st);
+      else if (c === 1) st.bold = true;
+      else if (c === 2) st.dim = true;
+      else if (c === 3) st.italic = true;
+      else if (c === 4) st.underline = true;
+      else if (c === 7) st.inverse = true;
+      else if (c === 22) { st.bold = false; st.dim = false; }
+      else if (c === 23) st.italic = false;
+      else if (c === 24) st.underline = false;
+      else if (c === 27) st.inverse = false;
+      else if (c >= 30 && c <= 37) st.fg = ANSI_COLORS[c - 30];
+      else if (c === 39) st.fg = null;
+      else if (c >= 40 && c <= 47) st.bg = ANSI_COLORS[c - 40];
+      else if (c === 49) st.bg = null;
+      else if (c >= 90 && c <= 97) st.fg = ANSI_COLORS[c - 90 + 8];
+      else if (c >= 100 && c <= 107) st.bg = ANSI_COLORS[c - 100 + 8];
+      else if (c === 38 || c === 48) {
+        const isFg = c === 38;
+        const mode = codes[i + 1];
+        if (mode === 5 && codes[i + 2] !== undefined) {
+          const col = color256(codes[i + 2]);
+          if (col) { if (isFg) st.fg = col; else st.bg = col; }
+          i += 2;
+        } else if (mode === 2 && codes[i + 2] !== undefined && codes[i + 3] !== undefined && codes[i + 4] !== undefined) {
+          const col = `rgb(${Math.max(0, Math.min(255, codes[i + 2]))},${Math.max(0, Math.min(255, codes[i + 3]))},${Math.max(0, Math.min(255, codes[i + 4]))})`;
+          if (isFg) st.fg = col; else st.bg = col;
+          i += 4;
+        }
+      }
+    }
+  }
+
+  function styleSpan(text, st) {
+    let fg = st.fg;
+    let bg = st.bg;
+    if (st.inverse) {
+      const nf = bg || '#070b10';
+      const nb = fg || '#d6e2f0';
+      fg = nf; bg = nb;
+    }
+    const styles = [];
+    if (fg) styles.push(`color:${fg}`);
+    if (bg) styles.push(`background:${bg}`);
+    if (st.bold) styles.push('font-weight:700');
+    if (st.dim) styles.push('opacity:.65');
+    if (st.italic) styles.push('font-style:italic');
+    if (st.underline) styles.push('text-decoration:underline');
+    const safe = esc(text);
+    return styles.length ? `<span style="${styles.join(';')}">${safe}</span>` : safe;
+  }
+
+  function normalizeControl(text) {
+    const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    for (const rawLine of lines) {
+      let line = rawLine;
+      if (line.includes('\r')) {
+        const segs = line.split('\r');
+        for (let i = segs.length - 1; i >= 0; i--) {
+          if (segs[i].length) { line = segs[i]; break; }
+        }
+      }
+      if (line.includes('\b')) {
+        const arr = [];
+        for (const ch of line) {
+          if (ch === '\b') arr.pop(); else arr.push(ch);
+        }
+        line = arr.join('');
+      }
+      out.push(line);
+    }
+    return out.join('\n');
+  }
+
+  function renderAnsi(text) {
+    const src = normalizeControl(text);
+    const st = newStyle();
+    let html = '';
+    let buf = '';
+    const flush = () => {
+      if (!buf) return;
+      html += styleSpan(buf, st);
+      buf = '';
+    };
+    for (let i = 0; i < src.length;) {
+      const ch = src[i];
+      if (ch === '\x1b') {
+        const next = src[i + 1];
+        if (next === '[') {
+          let j = i + 2;
+          while (j < src.length) {
+            const code = src.charCodeAt(j);
+            if (code >= 0x40 && code <= 0x7e) break;
+            j++;
+          }
+          if (j >= src.length) break;
+          const params = src.slice(i + 2, j);
+          const final = src[j];
+          if (final === 'm') {
+            flush();
+            applySgr(parseSgrParams(params), st);
+          }
+          i = j + 1;
+          continue;
+        }
+        if (next === ']') {
+          let j = i + 2;
+          while (j < src.length) {
+            if (src[j] === '\x07') { j++; break; }
+            if (src[j] === '\x1b' && src[j + 1] === '\\') { j += 2; break; }
+            j++;
+          }
+          i = j;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === '\n') { flush(); html += '\n'; i++; continue; }
+      if (ch === '\t') { buf += '\t'; i++; continue; }
+      const code = ch.charCodeAt(0);
+      if (code < 0x20 || code === 0x7f) { i++; continue; }
+      buf += ch;
+      i++;
+    }
+    flush();
+    return html;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MCP Streamable HTTP client (stateless-friendly, SSE or JSON responses)
+  // ---------------------------------------------------------------------------
+  class MCPError extends Error {
+    constructor(message, status, body, kind) {
+      super(message);
+      this.name = 'MCPError';
+      this.status = status || 0;
+      this.body = body || '';
+      this.kind = kind || (status ? 'http' : 'network');
+    }
+  }
+
+  function parseSSE(text) {
+    const out = [];
+    const blocks = String(text || '').replace(/\r\n/g, '\n').split('\n\n');
+    for (const block of blocks) {
+      const dataLines = [];
+      for (const line of block.split('\n')) {
+        if (line.startsWith('data:')) {
+          let d = line.slice(5);
+          if (d.startsWith(' ')) d = d.slice(1);
+          dataLines.push(d);
+        }
+      }
+      if (!dataLines.length) continue;
+      const data = dataLines.join('\n');
+      if (data === '[DONE]') continue;
+      try { out.push(JSON.parse(data)); } catch (_) {}
+    }
+    return out;
+  }
+
+  async function mcpPost(payload, opts) {
+    const options = opts || {};
+    const client = state.client;
+    if (!client) throw new MCPError('Not connected', 0, '', 'network');
+    const headers = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/event-stream',
+      'MCP-Protocol-Version': client.protocolVersion,
+    };
+    if (client.sessionId) headers['Mcp-Session-Id'] = client.sessionId;
+
+    const ctrl = new AbortController();
+    const external = options.signal;
+    let timedOut = false;
+    const timeoutMs = options.timeoutMs || 30000;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+    const onAbort = () => ctrl.abort();
+    if (external) {
+      if (external.aborted) ctrl.abort();
+      else external.addEventListener('abort', onAbort, { once: true });
+    }
+
+    let res;
+    try {
+      res = await fetch(client.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'no-store',
+      });
+    } catch (err) {
+      if (timedOut) throw new MCPError('Request timed out', 0, `No response after ${timeoutMs} ms`, 'timeout');
+      if (external && external.aborted) {
+        const ae = new Error('Aborted');
+        ae.name = 'AbortError';
+        throw ae;
+      }
+      throw new MCPError('Network or CORS error', 0, (err && err.message) || String(err), 'network');
+    } finally {
+      clearTimeout(timer);
+      if (external) external.removeEventListener('abort', onAbort);
+    }
+
+    const sid = res.headers.get('mcp-session-id');
+    if (sid) client.sessionId = sid;
+
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.status === 202 || res.status === 204) {
+      try { await res.text(); } catch (_) {}
+      if (!res.ok) throw new MCPError(`HTTP ${res.status}`, res.status, '', 'http');
+      return null;
+    }
+
+    let text = '';
+    try { text = await res.text(); } catch (err) {
+      if (external && external.aborted) {
+        const ae = new Error('Aborted');
+        ae.name = 'AbortError';
+        throw ae;
+      }
+      throw new MCPError('Failed to read response', res.status, String(err), 'network');
+    }
+
+    if (!res.ok) {
+      throw new MCPError(`HTTP ${res.status}`, res.status, text.slice(0, 1000), 'http');
+    }
+    if (!text.trim()) return null;
+
+    if (ct.includes('text/event-stream')) {
+      const msgs = parseSSE(text);
+      if (payload.id !== undefined) {
+        const match = msgs.find((m) => m && m.id === payload.id) ||
+          msgs.find((m) => m && (m.result !== undefined || m.error !== undefined));
+        if (!match) throw new MCPError('Empty SSE response', res.status, text.slice(0, 1000), 'http');
+        return match;
+      }
+      return null;
+    }
+
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      throw new MCPError('Invalid JSON response', res.status, text.slice(0, 1000), 'http');
+    }
+  }
+
+  async function initializeClient(url) {
+    state.client = {
+      url,
+      sessionId: null,
+      nextId: 1,
+      protocolVersion: PROTOCOL_VERSION,
+    };
+    const id = state.client.nextId++;
+    const init = await mcpPost({
+      jsonrpc: '2.0',
+      id,
+      method: 'initialize',
+      params: {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: 'mcp-remote-shell-web', version: '1.0.0' },
+      },
+    }, { timeoutMs: 20000 });
+    if (init && init.error) {
+      throw new MCPError('initialize failed: ' + (init.error.message || JSON.stringify(init.error)), 0, '', 'rpc');
+    }
+    if (init && init.result && init.result.protocolVersion) {
+      state.client.protocolVersion = init.result.protocolVersion;
+    }
+    await mcpPost({ jsonrpc: '2.0', method: 'notifications/initialized' }, { timeoutMs: 10000 });
+    return init && init.result;
+  }
+
+  async function callTool(name, args, signal) {
+    if (!state.client) throw new MCPError('Not connected', 0, '', 'network');
+    const id = state.client.nextId++;
+    const resp = await mcpPost({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name, arguments: args || {} },
+    }, { signal, timeoutMs: 45000 });
+    if (!resp) throw new MCPError(`${name}: empty response`, 0, '', 'rpc');
+    if (resp.error) {
+      throw new MCPError(`${name}: ${resp.error.message || JSON.stringify(resp.error)}`, 0, '', 'rpc');
+    }
+    const result = resp.result || {};
+    const content = Array.isArray(result.content) ? result.content : [];
+    const text = content.filter((c) => c && c.type === 'text').map((c) => c.text).join('\n');
+    if (result.isError) {
+      throw new MCPError(text || `${name} failed`, 0, '', 'tool');
+    }
+    if (result.structuredContent && typeof result.structuredContent === 'object') {
+      return result.structuredContent;
+    }
+    if (!text) return {};
+    try { return JSON.parse(text); } catch (_) { return { text }; }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Terminal / prompt rendering
+  // ---------------------------------------------------------------------------
+  function displayPath(cwd) {
+    if (!cwd) return '~';
+    if (state.home && (cwd === state.home || cwd.startsWith(state.home + '/'))) {
+      return '~' + cwd.slice(state.home.length);
+    }
+    return cwd;
+  }
+
+  function promptParts() {
+    const sigil = state.uid === '0' ? '# ' : '$ ';
+    return `<span class="p-user">${esc(state.user)}</span><span class="p-at">@</span>` +
+      `<span class="p-host">${esc(state.host)}</span><span class="p-colon">:</span>` +
+      `<span class="p-path">${esc(displayPath(state.cwd))}</span><span class="p-sigil">${sigil}</span>`;
+  }
+
+  function promptText() {
+    return `${state.user}@${state.host}:${displayPath(state.cwd)}${state.uid === '0' ? '#' : '$'} `;
+  }
+
+  function updatePrompt() {
+    promptEl.innerHTML = promptParts();
+  }
+
+  function isNearBottom() {
+    return scrollback.scrollHeight - scrollback.scrollTop - scrollback.clientHeight < 80;
+  }
+
+  function scrollToBottom() {
+    scrollback.scrollTop = scrollback.scrollHeight;
+  }
+
+  function appendHTML(html, cls) {
+    const stick = isNearBottom();
+    const div = document.createElement('div');
+    if (cls) div.className = cls;
+    div.innerHTML = html;
+    output.appendChild(div);
+    if (stick) scrollToBottom();
+    return div;
+  }
+
+  function appendText(text, cls) {
+    const stick = isNearBottom();
+    const div = document.createElement('div');
+    if (cls) div.className = cls;
+    div.textContent = text;
+    output.appendChild(div);
+    if (stick) scrollToBottom();
+    return div;
+  }
+
+  function clearTerminal() {
+    output.innerHTML = '';
+  }
+
+  function createBlock() {
+    const stick = isNearBottom();
+    const wrap = document.createElement('div');
+    wrap.className = 'cmd-block';
+    const outEl = document.createElement('div');
+    outEl.className = 'cmd-out';
+    const statusEl = document.createElement('div');
+    statusEl.className = 'cmd-status';
+    wrap.append(outEl, statusEl);
+    output.appendChild(wrap);
+    if (stick) scrollToBottom();
+    return { wrap, outEl, statusEl };
+  }
+
+  function endpointLabel(url) {
+    if (!url) return '';
+    try {
+      const u = new URL(url, location.href);
+      return u.origin === location.origin ? u.pathname : u.host + u.pathname;
+    } catch (_) {
+      return url;
+    }
+  }
+
+  function updateTopbar() {
+    statusDot.className = 'dot' + (state.connected ? ' connected' : '');
+    statusText.textContent = state.connected ? 'connected' : 'disconnected';
+    topInfo.textContent = state.connected
+      ? `${state.user}@${state.host} · ${endpointLabel(state.endpoint)}`
+      : '';
+    disconnectBtn.disabled = !state.connected;
+    busyTag.classList.toggle('hidden', !state.activeJob);
+  }
+
+  function focusInput() {
+    if (!overlay.classList.contains('hidden')) return;
+    try { cmdInput.focus({ preventScroll: true }); } catch (_) { cmdInput.focus(); }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remote shell wrapper: persists cwd + exported env in a state file
+  // ---------------------------------------------------------------------------
+  function buildScript(command, marker) {
+    const stateFile = `/tmp/.mcp_cli_${state.sessionId}.state`;
+    const delim = `__MCP_CLI_EOF_${state.sessionId}__`;
+    const script = `__mcp_state=${shQuote(stateFile)}
+if [ -f "$__mcp_state" ]; then . "$__mcp_state" >/dev/null 2>&1 || true; fi
+cd "\${__MCP_CLI_CWD:-$HOME}" 2>/dev/null || cd "$HOME" 2>/dev/null || true
+${command}
+__mcp_ec=$?
+{
+  printf '__MCP_CLI_CWD=%q\\n' "$PWD"
+  export -p
+} > "$__mcp_state" 2>/dev/null || true
+printf '\\n${marker}%s\\n' "$PWD"
+exit $__mcp_ec
+`;
+    return `bash <<'${delim}'\n${script}\n${delim}\n`;
+  }
+
+  function extractMarker(stdout, marker) {
+    if (!stdout) return { clean: '', cwd: null };
+    const token = `\n${marker}`;
+    const idx = stdout.lastIndexOf(token);
+    if (idx === -1) return { clean: stdout, cwd: null };
+    const rest = stdout.slice(idx + token.length);
+    const nl = rest.indexOf('\n');
+    const cwd = (nl === -1 ? rest : rest.slice(0, nl)).trim();
+    return { clean: stdout.slice(0, idx), cwd: cwd || null };
+  }
+
+  function renderSnapshot(rec, snap) {
+    if (!snap) return;
+    const stdoutRaw = typeof snap.stdout === 'string' ? snap.stdout : '';
+    const stderrRaw = typeof snap.stderr === 'string' ? snap.stderr : '';
+    const { clean, cwd } = extractMarker(stdoutRaw, rec.marker);
+    if (cwd) {
+      state.cwd = cwd;
+      updatePrompt();
+    }
+    let combined = clean;
+    if (stderrRaw) {
+      if (combined && !combined.endsWith('\n')) combined += '\n';
+      combined += stderrRaw;
+    }
+    if (combined.endsWith('\n') && combined.length > 1) combined = combined.slice(0, -1);
+    const stick = isNearBottom();
+    rec.outEl.innerHTML = combined ? renderAnsi(combined) : '';
+    if (stick) scrollToBottom();
+  }
+
+  function fmtDuration(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n)) return '';
+    if (n >= 10) return `${n.toFixed(0)}s`;
+    if (n >= 1) return `${n.toFixed(2)}s`;
+    return `${Math.round(n * 1000)}ms`;
+  }
+
+  function updateStatus(rec, snap, interrupted) {
+    const s = snap || {};
+    const el = rec.statusEl;
+    if (s.found === false) {
+      el.textContent = 'unknown job: ' + (s.error || rec.jobId || '');
+      el.className = 'cmd-status err';
+      return;
+    }
+    if (s.running) {
+      el.innerHTML = `<span class="spin">◐</span> running · job ${esc(String(s.job_id || rec.jobId || '').slice(0, 8))} · Ctrl+C to interrupt`;
+      el.className = 'cmd-status dim';
+      return;
+    }
+    const bits = [];
+    let cls = '';
+    if (interrupted || s.status === 'terminated') {
+      bits.push('^C · interrupted');
+      cls = 'warn';
+    } else if (s.timed_out || s.status === 'timeout') {
+      bits.push('timed out');
+      cls = 'err';
+    } else if (s.exit_code !== null && s.exit_code !== undefined && s.exit_code !== 0) {
+      bits.push(`exit ${s.exit_code}`);
+      cls = 'err';
+    } else if (s.status && s.status !== 'completed') {
+      bits.push(String(s.status));
+      cls = 'err';
+    }
+    if (s.truncated) bits.push('output truncated');
+    if (s.duration_seconds != null && (bits.length || Number(s.duration_seconds) >= 1)) {
+      bits.push(fmtDuration(s.duration_seconds));
+    }
+    el.textContent = bits.join(' · ');
+    el.className = 'cmd-status' + (cls ? ' ' + cls : ' dim');
+  }
+
+  async function callToolAndWait(name, args) {
+    let snap = await callTool(name, args);
+    let guard = 0;
+    while (snap && snap.running && snap.job_id && guard++ < 30) {
+      snap = await callTool('get_job', { job_id: snap.job_id, wait_seconds: 2 });
+    }
+    return snap;
+  }
+
+  async function runBootstrap() {
+    const marker = `__MCP_CLI_BOOT_${state.sessionId}__`;
+    const script = buildScript(
+      `printf '%s\\n' "$(id -un 2>/dev/null || whoami)" "$(hostname 2>/dev/null || echo remote)" "$HOME" "$PWD" "$(uname -sr 2>/dev/null || uname -s)" "$(id -u 2>/dev/null || echo 1000)"`,
+      marker
+    );
+    const snap = await callToolAndWait('run_shell_command', { command: script, wait_seconds: 10 });
+    if (!snap || snap.found === false) {
+      throw new MCPError('bootstrap failed: ' + ((snap && snap.error) || 'no result'), 0, '', 'tool');
+    }
+    if (snap.status === 'failed' || snap.status === 'timeout') {
+      throw new MCPError('bootstrap failed: ' + (snap.stderr || snap.status), 0, '', 'tool');
+    }
+    const { clean, cwd } = extractMarker(snap.stdout || '', marker);
+    const lines = String(clean).replace(/\r\n/g, '\n').split('\n');
+    state.user = (lines[0] || 'mcp').trim() || 'mcp';
+    state.host = (lines[1] || 'remote').trim() || 'remote';
+    state.home = (lines[2] || '').trim();
+    state.cwd = (cwd || (lines[3] || '').trim() || state.home || '/');
+    state.os = (lines[4] || '').trim();
+    state.uid = (lines[5] || '').trim();
+  }
+
+  function printMOTD() {
+    const rows = [
+      ['endpoint', state.endpoint],
+      ['host', `${state.user}@${state.host}${state.os ? ' · ' + state.os : ''}`],
+      ['cwd', state.cwd || '~'],
+      ['session', state.sessionId],
+    ];
+    const lines = rows.map(([k, v]) => `<span class="k">  ${esc(k)}</span> : <span class="v">${esc(v)}</span>`).join('\n');
+    appendHTML(
+      `<div class="motd"><span class="title">MCP Remote Shell</span> — connected\n${lines}\n` +
+      `  Type <span class="v">help</span> for local commands, <span class="v">exit</span> to disconnect.</div>`,
+      ''
+    );
+    scrollToBottom();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Command execution through run_shell_command + get_job / terminate_job
+  // ---------------------------------------------------------------------------
+  async function executeCommand(command) {
+    const rec = {
+      marker: `__MCP_CLI_MARK_${state.sessionId}_${++state.cmdCounter}__`,
+      jobId: null,
+      abort: null,
+      cancelled: false,
+      finalized: false,
+      interruptPromise: null,
+      ...createBlock(),
+    };
+    state.activeJob = rec;
+    updateTopbar();
+
+    const finish = (snap, interrupted) => {
+      if (rec.finalized) return;
+      rec.finalized = true;
+      if (snap) renderSnapshot(rec, snap);
+      updateStatus(rec, snap || {}, interrupted);
+      if (state.activeJob === rec) {
+        state.activeJob = null;
+        updateTopbar();
+      }
+      if (document.activeElement === document.body) focusInput();
+    };
+
+    try {
+      const script = buildScript(command, rec.marker);
+      let snap = await callTool('run_shell_command', { command: script, wait_seconds: 0 });
+      rec.jobId = snap && snap.job_id ? snap.job_id : null;
+
+      if (rec.cancelled) {
+        if (rec.jobId) {
+          try {
+            snap = await callTool('terminate_job', { job_id: rec.jobId, grace_seconds: 1 });
+          } catch (_) {}
+        }
+        finish(snap, true);
+        return;
+      }
+
+      renderSnapshot(rec, snap);
+      updateStatus(rec, snap, false);
+
+      while (snap && snap.running && !rec.cancelled) {
+        rec.abort = new AbortController();
+        try {
+          snap = await callTool('get_job', { job_id: rec.jobId, wait_seconds: 2 }, rec.abort.signal);
+        } catch (err) {
+          if (err && err.name === 'AbortError' && rec.cancelled) break;
+          throw err;
+        }
+        if (rec.cancelled) break;
+        renderSnapshot(rec, snap);
+        updateStatus(rec, snap, false);
+      }
+
+      if (!rec.cancelled) {
+        if (snap && snap.found === false) throw new MCPError('job disappeared: ' + (snap.error || ''), 0, '', 'tool');
+        finish(snap, false);
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError' && rec.cancelled) {
+        // interruptActive() owns termination/finalisation
+      } else {
+        if (rec.finalized) return;
+        rec.finalized = true;
+        const msg = err && err.message ? err.message : String(err);
+        rec.outEl.innerHTML = renderAnsi(`[error] ${msg}`);
+        rec.statusEl.textContent = (err instanceof MCPError && err.body) ? String(err.body).slice(0, 400) : '';
+        rec.statusEl.className = 'cmd-status err';
+        if (err instanceof MCPError && err.kind === 'network') {
+          state.connected = false;
+          updateTopbar();
+          appendText("Connection lost. Run 'reconnect' to reconnect, or click disconnect.", 'notice');
+        }
+      }
+    } finally {
+      if (rec.interruptPromise) {
+        try { await rec.interruptPromise; } catch (_) {}
+      }
+      if (!rec.finalized) finish(null, rec.cancelled);
+      if (state.activeJob === rec) {
+        state.activeJob = null;
+        updateTopbar();
+      }
+    }
+  }
+
+  function interruptActive() {
+    const rec = state.activeJob;
+    if (!rec) {
+      cancelCurrentInput();
+      return;
+    }
+    if (rec.cancelled) return;
+    rec.cancelled = true;
+    if (rec.jobId) {
+      if (rec.abort) {
+        try { rec.abort.abort(); } catch (_) {}
+      }
+      rec.interruptPromise = (async () => {
+        let snap = null;
+        try {
+          snap = await callTool('terminate_job', { job_id: rec.jobId, grace_seconds: 1 });
+        } catch (_) {}
+        if (!rec.finalized) {
+          rec.finalized = true;
+          if (snap) renderSnapshot(rec, snap);
+          updateStatus(rec, snap || { status: 'terminated' }, true);
+        }
+        if (state.activeJob === rec) {
+          state.activeJob = null;
+          updateTopbar();
+        }
+        if (document.activeElement === document.body) focusInput();
+      })();
+    }
+  }
+
+  function cancelCurrentInput() {
+    const val = cmdInput.value;
+    appendHTML(promptParts() + esc(val) + '<span class="ctrl-c">^C</span>', 'cmd-echo');
+    cmdInput.value = '';
+    state.histIndex = -1;
+    state.histDraft = '';
+    scrollToBottom();
+  }
+
+  function addHistory(line) {
+    if (!line.trim()) return;
+    if (state.history[state.history.length - 1] !== line) {
+      state.history.push(line);
+      if (state.history.length > MAX_HISTORY) state.history.splice(0, state.history.length - MAX_HISTORY);
+      saveHistory();
+    }
+  }
+
+  function historyPrev() {
+    if (!state.history.length) return;
+    if (state.histIndex === -1) {
+      state.histDraft = cmdInput.value;
+      state.histIndex = state.history.length - 1;
+    } else if (state.histIndex > 0) {
+      state.histIndex--;
+    } else {
+      return;
+    }
+    cmdInput.value = state.history[state.histIndex];
+    requestAnimationFrame(() => cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length));
+  }
+
+  function historyNext() {
+    if (state.histIndex === -1) return;
+    if (state.histIndex < state.history.length - 1) {
+      state.histIndex++;
+      cmdInput.value = state.history[state.histIndex];
+    } else {
+      state.histIndex = -1;
+      cmdInput.value = state.histDraft || '';
+    }
+    requestAnimationFrame(() => cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length));
+  }
+
+  function deletePrevWord() {
+    const v = cmdInput.value;
+    const pos = cmdInput.selectionStart == null ? v.length : cmdInput.selectionStart;
+    const before = v.slice(0, pos);
+    const after = v.slice(pos);
+    const next = before.replace(/\s*\S+\s*$/, '');
+    cmdInput.value = next + after;
+    const p = next.length;
+    cmdInput.setSelectionRange(p, p);
+  }
+
+  function printHelp() {
+    const text = [
+      'Local commands:',
+      '  help            show this help',
+      '  clear / Ctrl+L  clear the terminal',
+      '  reconnect       reconnect to the same MCP endpoint',
+      '  exit / logout   disconnect from the runner',
+      '',
+      'Keys:',
+      '  ↑ / ↓           command history',
+      '  Ctrl+C          interrupt the running command, or cancel the current input',
+      '  Ctrl+U / Ctrl+W delete to line start / delete previous word',
+      '  Ctrl+A / Ctrl+E jump to start / end of line',
+      '',
+      'Notes:',
+      '  • Commands are executed with the MCP tool run_shell_command.',
+      '  • cwd and exported environment variables persist between commands.',
+      '  • Long-running commands keep running remotely as background jobs; Ctrl+C',
+      '    terminates the active job via terminate_job.',
+      '  • Full-screen/interactive programs (vim, top, sudo password prompts) need a',
+      '    TTY and cannot be driven through this tool.',
+    ].join('\n');
+    appendText(text, 'motd');
+    scrollToBottom();
+  }
+
+  async function handleCommand(raw) {
+    const trimmed = raw.trim();
+    if (trimmed) addHistory(raw);
+    appendHTML(promptParts() + esc(raw), 'cmd-echo');
+    if (!trimmed) { scrollToBottom(); return; }
+
+    if (trimmed === 'clear' || trimmed === 'cls') {
+      clearTerminal();
+      return;
+    }
+    if (trimmed === 'help' || trimmed === '?') {
+      printHelp();
+      return;
+    }
+    if (trimmed === 'exit' || trimmed === 'logout') {
+      disconnect('Connection closed.');
+      return;
+    }
+    if (trimmed === 'reconnect') {
+      const ep = state.endpoint;
+      if (!ep) return;
+      disconnect('Reconnecting…');
+      await connect(ep, { quietNotice: true });
+      return;
+    }
+    if (!state.connected || !state.client) {
+      appendText("Not connected. Run 'reconnect' or click disconnect to return to the connection screen.", 'notice');
+      scrollToBottom();
+      return;
+    }
+    await executeCommand(raw);
+  }
+
+  function submitInput() {
+    if (!state.connected && !state.client) return;
+    if (state.activeJob) {
+      appendText('A command is still running — press Ctrl+C to interrupt it.', 'notice');
+      scrollToBottom();
+      return;
+    }
+    const raw = cmdInput.value;
+    cmdInput.value = '';
+    state.histIndex = -1;
+    state.histDraft = '';
+    handleCommand(raw);
+  }
+
+  function onInputKeydown(e) {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitInput();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      historyPrev();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      historyNext();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+    } else if (e.ctrlKey && !e.altKey && !e.metaKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'c') {
+        e.preventDefault();
+        interruptActive();
+      } else if (k === 'l') {
+        e.preventDefault();
+        clearTerminal();
+      } else if (k === 'u') {
+        e.preventDefault();
+        cmdInput.value = '';
+      } else if (k === 'w') {
+        e.preventDefault();
+        deletePrevWord();
+      } else if (k === 'a') {
+        e.preventDefault();
+        cmdInput.setSelectionRange(0, 0);
+      } else if (k === 'e') {
+        e.preventDefault();
+        const n = cmdInput.value.length;
+        cmdInput.setSelectionRange(n, n);
+      }
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented) return;
+    if (!overlay.classList.contains('hidden')) return;
+    const target = e.target;
+    const inInput = target === cmdInput;
+    if (e.ctrlKey && !e.altKey && !e.metaKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'c') {
+        e.preventDefault();
+        interruptActive();
+      } else if (k === 'l') {
+        e.preventDefault();
+        clearTerminal();
+        focusInput();
+      }
+      return;
+    }
+    if (!inInput && !e.altKey && !e.metaKey && !e.ctrlKey && e.key.length === 1) {
+      focusInput();
+    } else if (!inInput && e.key === 'Escape') {
+      focusInput();
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Connection screen, endpoint handling, local proxy helper
+  // ---------------------------------------------------------------------------
+  function normalizeEndpoint(raw) {
+    let s = String(raw || '').trim();
+    if (!s) throw new Error('Endpoint is empty.');
+    const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(s);
+    const isRelative = s.startsWith('/') || s.startsWith('./') || s.startsWith('../');
+    if (!hasScheme && !isRelative) s = 'https://' + s;
+    if (isRelative && location.protocol === 'file:') {
+      throw new Error('Relative endpoints need this page served over http(s) (use the local proxy below) or a full https:// URL.');
+    }
+    let u;
+    try { u = new URL(s, location.href); } catch (_) { throw new Error('Could not parse the endpoint URL.'); }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw new Error('Endpoint must use http:// or https://.');
+    }
+    if (u.pathname.length > 1 && u.pathname.endsWith('/')) {
+      u.pathname = u.pathname.replace(/\/+$/, '');
+    }
+    if (u.pathname === '' || u.pathname === '/') u.pathname = '/mcp';
+    u.hash = '';
+    return u.href;
+  }
+
+  function describeConnectError(err, url) {
+    if (err instanceof MCPError) {
+      if (err.kind === 'network') {
+        return {
+          title: 'Connection failed — network error or CORS block',
+          detail: err.body || err.message,
+          hint: 'If the URL is correct, the browser most likely blocked the cross-origin request. Serve this page through the local proxy below (or from the same origin as /mcp) and connect again.',
+          cors: true,
+        };
+      }
+      if (err.kind === 'timeout') {
+        return {
+          title: 'Request timed out',
+          detail: err.body || err.message,
+          hint: 'The tunnel may be down or slow. Check that the GitHub Actions job is running.',
+        };
+      }
+      if (err.status === 404) {
+        return {
+          title: '404 — runner/tunnel not available',
+          detail: err.body || err.message,
+          hint: 'The GitHub Actions job may not be running, or the subdomain is different. Check the workflow run and its public URL.',
+        };
+      }
+      if (err.status === 421) {
+        return {
+          title: '421 — Host allowlist mismatch',
+          detail: err.body || err.message,
+          hint: 'The runner must be started with --allowed-host matching this subdomain. The workflow sets this automatically.',
+        };
+      }
+      if (err.status === 403) {
+        return {
+          title: '403 — Origin rejected',
+          detail: err.body || err.message,
+          hint: 'The MCP server rejected this page origin. Use the local proxy below so the request comes from localhost / the same origin.',
+          cors: true,
+        };
+      }
+      if (err.status === 401) {
+        return {
+          title: '401 — Unauthorized',
+          detail: err.body || err.message,
+          hint: 'This endpoint requires a bearer token. The workflow is supposed to start the server with --no-auth.',
+        };
+      }
+      if (err.kind === 'tool' || err.kind === 'rpc') {
+        return {
+          title: 'MCP error',
+          detail: err.message + (err.body ? '\n' + err.body : ''),
+          hint: 'The endpoint answered, but the MCP call failed. Check the runner logs.',
+        };
+      }
+      return {
+        title: `HTTP ${err.status}`,
+        detail: (err.body || err.message || '').slice(0, 700),
+        hint: 'Check the endpoint URL and the workflow run logs.',
+      };
+    }
+    return { title: 'Connection failed', detail: (err && err.message) || String(err), hint: '' };
+  }
+
+  function showConnectError(info) {
+    connectError.innerHTML = '';
+    const title = document.createElement('div');
+    title.className = 'err-title';
+    title.textContent = info.title || 'Connection failed';
+    const detail = document.createElement('div');
+    detail.className = 'err-detail';
+    detail.textContent = info.detail || '';
+    connectError.append(title, detail);
+    if (info.hint) {
+      const hint = document.createElement('div');
+      hint.className = 'err-hint';
+      hint.textContent = info.hint;
+      connectError.append(hint);
+    }
+    const current = endpointInput.value.trim();
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      let alreadySame = false;
+      try {
+        const cu = new URL(current || state.endpoint, location.href);
+        alreadySame = cu.origin === location.origin && cu.pathname === '/mcp';
+      } catch (_) {}
+      if (!alreadySame) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.style.marginTop = '10px';
+        btn.textContent = 'Use /mcp on this origin';
+        btn.addEventListener('click', () => {
+          endpointInput.value = '/mcp';
+          updateProxySnippet('/mcp');
+          connect('/mcp');
+        });
+        connectError.append(btn);
+      }
+    }
+    connectError.classList.remove('hidden');
+  }
+
+  function hideConnectError() {
+    connectError.classList.add('hidden');
+    connectError.innerHTML = '';
+  }
+
+  function showConnectNotice(msg) {
+    connectNotice.textContent = msg;
+    connectNotice.classList.remove('hidden');
+  }
+
+  function hideConnectNotice() {
+    connectNotice.classList.add('hidden');
+    connectNotice.textContent = '';
+  }
+
+  function setConnectBusy(busy) {
+    connectBtn.disabled = busy;
+    connectBtn.textContent = busy ? 'Connecting…' : 'Connect';
+    endpointInput.disabled = busy;
+    statusDot.className = 'dot' + (busy ? ' connecting' : state.connected ? ' connected' : '');
+    statusText.textContent = busy ? 'connecting…' : state.connected ? 'connected' : 'disconnected';
+  }
+
+  function buildProxySnippet(endpoint) {
+    let upstream = 'https://<subdomain>.<domain>/mcp';
+    if (endpoint) {
+      try {
+        const u = new URL(endpoint, location.href);
+        const sameLocal = (location.protocol === 'http:' || location.protocol === 'https:') && u.origin === location.origin;
+        if ((u.protocol === 'http:' || u.protocol === 'https:') && !sameLocal) upstream = u.href;
+      } catch (_) {}
+    }
+    const pyUpstream = JSON.stringify(upstream);
+    return `python3 - <<'PY'
+import http.server, urllib.request, urllib.error
+
+UPSTREAM = ${pyUpstream}
+PORT = 8080
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _proxy(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length) if length else None
+        keep = ("content-type", "accept", "mcp-session-id", "mcp-protocol-version", "authorization")
+        headers = {k: v for k, v in self.headers.items() if k.lower() in keep}
+        req = urllib.request.Request(UPSTREAM, data=body, headers=headers, method=self.command)
+        try:
+            resp = urllib.request.urlopen(req, timeout=120)
+            code, data, ctype = resp.status, resp.read(), resp.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as exc:
+            code, data, ctype = exc.code, exc.read(), exc.headers.get("Content-Type", "")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        if self.path.startswith("/mcp"):
+            return self._proxy()
+        return super().do_POST()
+
+    def do_GET(self):
+        if self.path.startswith("/mcp"):
+            return self._proxy()
+        return super().do_GET()
+
+http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+PY`;
+  }
+
+  function updateProxySnippet(endpoint) {
+    proxySnippet.textContent = buildProxySnippet(endpoint || state.endpoint || '');
+  }
+
+  async function copyProxy() {
+    const text = proxySnippet.textContent || '';
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (_) {}
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch (_) {}
+    }
+    copyProxyBtn.textContent = ok ? 'copied' : 'select & copy';
+    setTimeout(() => { copyProxyBtn.textContent = 'copy'; }, 1400);
+  }
+
+  function showOverlay(notice) {
+    overlay.classList.remove('hidden');
+    cmdInput.disabled = true;
+    if (notice) showConnectNotice(notice); else hideConnectNotice();
+    if (state.endpoint) endpointInput.value = state.endpoint;
+    setConnectBusy(false);
+    setTimeout(() => {
+      try { endpointInput.focus(); endpointInput.select(); } catch (_) {}
+    }, 0);
+  }
+
+  async function connect(endpointRaw, opts) {
+    const options = opts || {};
+    const raw = String(endpointRaw == null ? '' : endpointRaw).trim();
+    hideConnectError();
+    if (!raw) {
+      showConnectError({ title: 'Endpoint required', detail: 'Enter the MCP endpoint URL, for example https://<subdomain>.<domain>/mcp' });
+      return;
+    }
+    let url;
+    try { url = normalizeEndpoint(raw); } catch (err) {
+      showConnectError({ title: 'Invalid endpoint', detail: err.message });
+      return;
+    }
+    state.endpoint = url;
+    try { localStorage.setItem(LS_ENDPOINT, raw); } catch (_) {}
+    updateProxySnippet(url);
+    if (!options.quietNotice) hideConnectNotice();
+    setConnectBusy(true);
+
+    clearTerminal();
+    state.connected = false;
+    state.client = null;
+    state.activeJob = null;
+    state.cmdCounter = 0;
+    state.sessionId = newSessionId();
+    state.user = 'mcp';
+    state.host = 'remote';
+    state.home = '';
+    state.cwd = '';
+    state.os = '';
+    state.uid = '';
+
+    try {
+      await initializeClient(url);
+      await runBootstrap();
+      state.connected = true;
+      setConnectBusy(false);
+      hideConnectNotice();
+      overlay.classList.add('hidden');
+      cmdInput.disabled = false;
+      updateTopbar();
+      updatePrompt();
+      printMOTD();
+      focusInput();
+    } catch (err) {
+      state.connected = false;
+      state.client = null;
+      setConnectBusy(false);
+      const info = describeConnectError(err, url);
+      if (info.cors) proxyDetails.open = true;
+      showConnectError(info);
+      updateProxySnippet(url);
+      if (overlay.classList.contains('hidden')) showOverlay('');
+    }
+  }
+
+  function disconnect(notice) {
+    const rec = state.activeJob;
+    if (rec) {
+      rec.cancelled = true;
+      if (rec.abort) {
+        try { rec.abort.abort(); } catch (_) {}
+      }
+      if (rec.jobId && state.client) {
+        callTool('terminate_job', { job_id: rec.jobId, grace_seconds: 1 }).catch(() => {});
+      }
+      state.activeJob = null;
+    }
+    state.connected = false;
+    state.client = null;
+    updateTopbar();
+    showOverlay(notice || '');
+  }
+
+  function connectFromForm() {
+    if (connectBtn.disabled) return;
+    connect(endpointInput.value);
+  }
+
+  function init() {
+    state.history = loadHistory();
+    const params = new URLSearchParams(location.search);
+    const qurl = params.get('url') || '';
+    let saved = '';
+    try { saved = localStorage.getItem(LS_ENDPOINT) || ''; } catch (_) {}
+    const isLocalHttp = (location.protocol === 'http:' || location.protocol === 'https:') &&
+      (location.hostname === 'localhost' || location.hostname === '127.0.0.1' ||
+       location.hostname === '[::1]' || location.hostname === '::1');
+    let initial = '';
+    if (qurl) {
+      initial = qurl;
+    } else if (isLocalHttp) {
+      initial = '/mcp';
+      if (saved) {
+        try {
+          const su = new URL(saved, location.href);
+          if (su.origin === location.origin) initial = saved;
+        } catch (_) {}
+      }
+    } else if (saved) {
+      initial = saved;
+    }
+    endpointInput.value = initial;
+    updateProxySnippet(initial);
+    updatePrompt();
+    updateTopbar();
+    cmdInput.disabled = true;
+
+    connectBtn.addEventListener('click', connectFromForm);
+    endpointInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        connectFromForm();
+      }
+    });
+    endpointInput.addEventListener('input', () => updateProxySnippet(endpointInput.value));
+    clearBtn.addEventListener('click', () => { clearTerminal(); focusInput(); });
+    disconnectBtn.addEventListener('click', () => disconnect('Disconnected.'));
+    cmdInput.addEventListener('keydown', onInputKeydown);
+    copyProxyBtn.addEventListener('click', copyProxy);
+    $('inputline').addEventListener('click', () => focusInput());
+    scrollback.addEventListener('mouseup', () => {
+      const sel = String(window.getSelection() || '').trim();
+      if (!sel) focusInput();
+    });
+
+    if (params.get('autoconnect') === '1' && initial) {
+      connect(initial);
+    } else {
+      setTimeout(() => {
+        try { endpointInput.focus(); endpointInput.select(); } catch (_) {}
+      }, 50);
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
